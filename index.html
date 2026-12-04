@@ -108,7 +108,7 @@
       overscroll-behavior-x: contain;
     }
 
-    svg {
+    #floorMap {
       width: 100%;
       min-width: 580px;
       height: auto;
@@ -122,9 +122,14 @@
     }
 
     @media (pointer: coarse) {
-      select,
-      .nfc-pill {
+      select {
         min-height: 44px;
+      }
+
+      .nfc-pill::after {
+        content: "";
+        position: absolute;
+        inset: -6px;
       }
     }
 
@@ -198,17 +203,36 @@
     }
 
     .nfc-pill {
+      position: relative;
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      border-radius: 999px;
-      padding: 5px 10px;
-      font-size: 12px;
-      font-weight: 600;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      padding: 0;
       border: 1px solid #cbd5e1;
       background: #f8fafc;
       color: #475569;
       cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .nfc-icon {
+      width: 17px;
+      height: 17px;
+      display: block;
+    }
+
+    .nfc-dot {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #64748b;
+      border: 1.5px solid #fff;
     }
 
     .nfc-pill.on {
@@ -218,16 +242,28 @@
       cursor: default;
     }
 
+    .nfc-pill.on .nfc-dot {
+      background: #16a34a;
+    }
+
     .nfc-pill.warn {
       background: #fef3c7;
       border-color: #fcd34d;
       color: #92400e;
     }
 
+    .nfc-pill.warn .nfc-dot {
+      background: #d97706;
+    }
+
     .nfc-pill.off {
       background: #fee2e2;
       border-color: #fca5a5;
       color: #991b1b;
+    }
+
+    .nfc-pill.off .nfc-dot {
+      background: #dc2626;
     }
   </style>
 </head>
@@ -236,7 +272,15 @@
 
   <div class="header">
     <h1>I²IT — Ground Floor</h1>
-    <button id="nfcBadge" type="button" class="nfc-pill warn" style="display:none;" onclick="startLiveNfc(true)"></button>
+    <button id="nfcBadge" type="button" class="nfc-pill warn" style="display:none;" onclick="startLiveNfc(true)" aria-label="Tap to Keep Scans in Same Tab" title="Tap to Keep Scans in Same Tab">
+      <svg class="nfc-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <circle cx="5.2" cy="12" r="1.4" fill="currentColor" stroke="none" />
+        <path d="M8.5 8.5a5 5 0 0 1 0 7" />
+        <path d="M12 5.5a9.5 9.5 0 0 1 0 13" />
+        <path d="M15.5 2.5a14 14 0 0 1 0 19" />
+      </svg>
+      <span class="nfc-dot" aria-hidden="true"></span>
+    </button>
   </div>
 
   <div class="card">
@@ -438,21 +482,21 @@
       const badge = document.getElementById("nfcBadge");
       if (!badge || !("NDEFReader" in window)) return;
       badge.style.display = "inline-flex";
+      let label = "Tap to Keep Scans in Same Tab";
+      let cls = "warn";
       if (customText) {
-        badge.textContent = customText;
-        badge.className = "nfc-pill " + (stateClass || "warn");
-        return;
-      }
-      if (nfcActive) {
-        badge.textContent = "Live NFC On";
-        badge.className = "nfc-pill on";
+        label = customText;
+        cls = stateClass || "warn";
+      } else if (nfcActive) {
+        label = "Live NFC On";
+        cls = "on";
       } else if (nfcPermState === "denied") {
-        badge.textContent = "NFC Blocked (Check Site Settings)";
-        badge.className = "nfc-pill off";
-      } else {
-        badge.textContent = "Tap to Keep Scans in Same Tab";
-        badge.className = "nfc-pill warn";
+        label = "NFC Blocked (Check Site Settings)";
+        cls = "off";
       }
+      badge.className = "nfc-pill " + cls;
+      badge.setAttribute("aria-label", label);
+      badge.title = label;
     }
 
     function stopLiveNfc() {
