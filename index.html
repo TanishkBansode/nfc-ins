@@ -4,10 +4,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#0f172a" />
   <title>I²IT Ground Floor — NFC Navigation</title>
-  <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="icon" type="image/png" href="icon-192.png" />
   <style>
     * {
       box-sizing: border-box;
@@ -520,18 +517,6 @@
       nfcChannel.onmessage = (e) => {
         if (e.data && e.data.tag && NODES[e.data.tag]) applyTag(e.data.tag, false);
       };
-    }
-
-    if ("launchQueue" in window) {
-      window.launchQueue.setConsumer((launchParams) => {
-        if (!launchParams || !launchParams.targetURL) return;
-        const tag = extractTagId(launchParams.targetURL);
-        if (tag) applyTag(tag);
-      });
-    }
-
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("./sw.js").catch(() => { });
     }
 
     // =========================================================================
