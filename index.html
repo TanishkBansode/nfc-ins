@@ -4,7 +4,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f172a" />
   <title>I²IT Ground Floor — NFC Navigation</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="icon-192.png" />
   <style>
     * {
       box-sizing: border-box;
@@ -146,6 +149,39 @@
       font-weight: 700;
       color: #334155;
     }
+
+    .nfc-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border-radius: 999px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      color: #475569;
+      cursor: pointer;
+    }
+
+    .nfc-pill.on {
+      background: #dcfce7;
+      border-color: #86efac;
+      color: #166534;
+      cursor: default;
+    }
+
+    .nfc-pill.warn {
+      background: #fef3c7;
+      border-color: #fcd34d;
+      color: #92400e;
+    }
+
+    .nfc-pill.off {
+      background: #fee2e2;
+      border-color: #fca5a5;
+      color: #991b1b;
+    }
   </style>
 </head>
 
@@ -153,6 +189,7 @@
 
   <div class="header">
     <h1>I²IT Academic Block — Ground Floor</h1>
+    <button id="nfcBadge" type="button" class="nfc-pill warn" style="display:none;" onclick="startLiveNfc(true)"></button>
     <div id="noTagMsg" class="no-tag" style="display:none;">Tap an NFC tag</div>
     <div id="navBox" class="trip" style="display:none;">
       <div class="loc-pill"><span class="dot-g"></span><span id="currentLoc"></span></div>
@@ -288,8 +325,24 @@
     // =========================================================================
     let startId = new URLSearchParams(window.location.search).get("tag");
     let currentPath = [];
-    let nfcStarted = false;
+    let nfcAbort = null;
+    let nfcActive = false;
+    let nfcStarting = false;
+    let nfcPermState = "unknown";
+    let lastNfcRead = { id: "", time: 0 };
     const DEST_KEY = "i2it_gf_dest", LOC_KEY = "i2it_gf_loc", DEST_TTL = 30 * 60 * 1000;
+    const nfcChannel = ("BroadcastChannel" in window) ? new BroadcastChannel("i2it_nfc_nav") : null;
+
+    function extractTagId(txt) {
+      if (!txt) return "";
+      const clean = txt.trim();
+      try {
+        const tag = new URL(clean, window.location.href).searchParams.get("tag");
+        if (tag && NODES[tag] && NODES[tag].type !== "path") return tag;
+      } catch { }
+      if (NODES[clean] && NODES[clean].type !== "path") return clean;
+      return "";
+    }
 
     function saveDest(id) {
       try {
@@ -312,7 +365,10 @@
       if (!newTagId || !NODES[newTagId] || NODES[newTagId].type === "path") return;
       startId = newTagId;
       try { history.replaceState(null, "", "?tag=" + encodeURIComponent(startId)); } catch { }
-      if (broadcast) { try { localStorage.setItem(LOC_KEY, startId); } catch { } }
+      if (broadcast) {
+        try { localStorage.setItem(LOC_KEY, startId); } catch { }
+        if (nfcChannel) { try { nfcChannel.postMessage({ tag: startId }); } catch { } }
+      }
 
       document.getElementById("noTagMsg").style.display = "none";
       document.getElementById("navBox").style.display = "flex";
@@ -332,30 +388,151 @@
       drawMap();
     }
 
-    async function startLiveNfc() {
-      if (nfcStarted || !("NDEFReader" in window)) return;
-      nfcStarted = true;
+    function updateNfcBadge(customText = "", stateClass = "") {
+      const badge = document.getElementById("nfcBadge");
+      if (!badge || !("NDEFReader" in window)) return;
+      badge.style.display = "inline-flex";
+      if (customText) {
+        badge.textContent = customText;
+        badge.className = "nfc-pill " + (stateClass || "warn");
+        return;
+      }
+      if (nfcActive) {
+        badge.textContent = "Live NFC On";
+        badge.className = "nfc-pill on";
+      } else if (nfcPermState === "denied") {
+        badge.textContent = "NFC Blocked (Check Site Settings)";
+        badge.className = "nfc-pill off";
+      } else {
+        badge.textContent = "Tap to Keep Scans in Same Tab";
+        badge.className = "nfc-pill warn";
+      }
+    }
+
+    function stopLiveNfc() {
+      if (nfcAbort) {
+        try { nfcAbort.abort(); } catch { }
+        nfcAbort = null;
+      }
+      nfcActive = false;
+      nfcStarting = false;
+    }
+
+    async function startLiveNfc(fromUserGesture = false) {
+      if (!("NDEFReader" in window) || document.hidden || nfcActive || nfcStarting) return;
+      if (!fromUserGesture && nfcPermState !== "granted") {
+        updateNfcBadge();
+        return;
+      }
+      nfcStarting = true;
       try {
+        nfcAbort = new AbortController();
         const ndef = new NDEFReader();
-        await ndef.scan();
+        await ndef.scan({ signal: nfcAbort.signal });
+        nfcActive = true;
+        nfcPermState = "granted";
+        updateNfcBadge();
+
         ndef.onreading = (e) => {
           const dec = new TextDecoder();
           for (const rec of e.message.records) {
             if (rec.recordType === "url" || rec.recordType === "text") {
-              const txt = dec.decode(rec.data).trim();
-              try {
-                const tag = new URL(txt).searchParams.get("tag");
-                if (tag && NODES[tag]) { applyTag(tag); return; }
-              } catch { if (NODES[txt]) { applyTag(txt); return; } }
+              const tag = extractTagId(dec.decode(rec.data));
+              if (tag) {
+                const now = Date.now();
+                if (lastNfcRead.id === tag && now - lastNfcRead.time < 1500) return;
+                lastNfcRead = { id: tag, time: now };
+                applyTag(tag);
+                return;
+              }
             }
           }
         };
-      } catch { nfcStarted = false; }
+
+        ndef.onreadingerror = () => {
+          updateNfcBadge("Hold phone steady on tag", "warn");
+          setTimeout(() => updateNfcBadge(), 2000);
+        };
+      } catch (err) {
+        nfcActive = false;
+        nfcAbort = null;
+        if (err && err.name === "NotAllowedError" && !fromUserGesture) {
+          updateNfcBadge();
+        } else if (err && err.name === "NotSupportedError") {
+          updateNfcBadge("Turn On Phone NFC", "warn");
+        } else {
+          updateNfcBadge();
+        }
+      } finally {
+        nfcStarting = false;
+      }
+    }
+
+    function refreshNfcIfGranted() {
+      if (!("NDEFReader" in window) || document.hidden) return;
+      if (nfcPermState === "granted") {
+        startLiveNfc(false);
+      } else {
+        updateNfcBadge();
+      }
+    }
+
+    async function initNfcLifecycle() {
+      if (!("NDEFReader" in window)) return;
+      updateNfcBadge();
+
+      if (navigator.permissions && navigator.permissions.query) {
+        try {
+          const status = await navigator.permissions.query({ name: "nfc" });
+          nfcPermState = status.state;
+          status.onchange = () => {
+            nfcPermState = status.state;
+            if (nfcPermState === "granted") refreshNfcIfGranted();
+            else { stopLiveNfc(); updateNfcBadge(); }
+          };
+          refreshNfcIfGranted();
+        } catch {
+          updateNfcBadge();
+        }
+      }
+
+      // Start foreground Web NFC on the first tap/click anywhere on the page
+      const kickStart = () => {
+        if (!nfcActive && !nfcStarting && !document.hidden) startLiveNfc(true);
+      };
+      document.addEventListener("click", kickStart, { passive: true });
+      document.addEventListener("keydown", kickStart, { passive: true });
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) {
+          stopLiveNfc();
+        } else {
+          refreshNfcIfGranted();
+        }
+      });
+      window.addEventListener("focus", refreshNfcIfGranted);
     }
 
     window.addEventListener("storage", (e) => {
       if (e.key === LOC_KEY && e.newValue && NODES[e.newValue]) applyTag(e.newValue, false);
     });
+    if (nfcChannel) {
+      nfcChannel.onmessage = (e) => {
+        if (e.data && e.data.tag && NODES[e.data.tag]) applyTag(e.data.tag, false);
+      };
+    }
+
+    if ("launchQueue" in window) {
+      window.launchQueue.setConsumer((launchParams) => {
+        if (!launchParams || !launchParams.targetURL) return;
+        const tag = extractTagId(launchParams.targetURL);
+        if (tag) applyTag(tag);
+      });
+    }
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js").catch(() => { });
+    }
 
     // =========================================================================
     // 4. DRAW ARCHITECTURAL 2D FLOOR PLAN (1-FOR-1 MATCH TO YOUR OUTLINE!)
@@ -519,10 +696,12 @@
       const endId = document.getElementById("endSelect").value;
       saveDest(endId);
       if (endId && endId === startId) { applyTag(startId, false); return; }
-      document.getElementById("currentLoc").textContent = NODES[startId].label;
-      currentPath = endId ? findShortestPath(startId, endId) : [];
+      if (startId && NODES[startId]) {
+        document.getElementById("currentLoc").textContent = NODES[startId].label;
+        currentPath = endId ? findShortestPath(startId, endId) : [];
+      }
       drawMap();
-      startLiveNfc();
+      startLiveNfc(true);
     }
 
     const endSel = document.getElementById("endSelect");
@@ -538,6 +717,7 @@
       document.getElementById("noTagMsg").style.display = "block";
       drawMap();
     }
+    initNfcLifecycle();
   </script>
 </body>
 
