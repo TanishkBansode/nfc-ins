@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>I²IT Ground Floor — NFC Navigation</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      max-width: 1000px;
+      margin: 16px auto;
+      padding: 0 14px 20px;
+      background: #f1f5f9;
+      color: #0f172a;
+    }
+
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 12px 16px;
+      margin-bottom: 14px;
+    }
+
+    .header h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+    }
+
+    .trip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .loc-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 7px 11px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .dot-g {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #16a34a;
+      display: inline-block;
+    }
+
+    .arrow-txt {
+      color: #64748b;
+      font-weight: 700;
+    }
+
+    select {
+      padding: 8px 10px;
+      font-size: 14px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: #fff;
+      min-width: 210px;
+    }
+
+    .no-tag {
+      font-size: 13px;
+      color: #64748b;
+      background: #f8fafc;
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1px dashed #cbd5e1;
+    }
+
+    .card {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 14px;
+    }
+
+    svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    .clickable {
+      cursor: pointer;
+    }
+
+    .clickable:hover rect,
+    .clickable:hover polygon {
+      filter: brightness(0.94);
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 10px;
+      font-size: 12px;
+      color: #475569;
+      align-items: center;
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .sw {
+      width: 11px;
+      height: 11px;
+      border-radius: 2px;
+      border: 1px solid #94a3b8;
+      display: inline-block;
+    }
+
+    .nfc-sw {
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      border: 1.5px solid #475569;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 9px;
+      font-weight: 700;
+      color: #334155;
+    }
+  </style>
+</head>
+
+<body>
+
+  <div class="header">
+    <h1>I²IT Academic Block — Ground Floor</h1>
+    <div id="noTagMsg" class="no-tag" style="display:none;">Tap an NFC tag</div>
+    <div id="navBox" class="trip" style="display:none;">
+      <div class="loc-pill"><span class="dot-g"></span><span id="currentLoc"></span></div>
+      <span class="arrow-txt">→</span>
+      <select id="endSelect" onchange="navigate()">
+        <option value="">Select destination...</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="card">
+    <svg id="floorMap" viewBox="0 0 850 570"></svg>
+    <div class="legend">
+      <span class="chip"><span class="sw"
+          style="background:#16a34a; border-radius:50%; border-color:#15803d;"></span>You</span>
+      <span class="chip"><span class="sw"
+          style="background:#dc2626; border-radius:50%; border-color:#b91c1c;"></span>Goal</span>
+      <span class="chip"><span class="nfc-sw">1</span>NFC Tag (1–9)</span>
+      <span class="chip"><span class="sw" style="background:#fff7ed;"></span>Class</span>
+      <span class="chip"><span class="sw" style="background:#eef2ff;"></span>Lab</span>
+      <span class="chip"><span class="sw" style="background:#ffffff;"></span>Office</span>
+      <span class="chip"><span class="sw" style="background:#e0f2fe;"></span>Washroom</span>
+      <span class="chip"><span class="sw" style="background:#fef9c3;"></span>Stairs / Exit</span>
+    </div>
+  </div>
+
+  <script>
+    const CAT_COLORS = {
+      class: "#fff7ed",
+      lab: "#eef2ff",
+      office: "#ffffff",
+      washroom: "#e0f2fe",
+      stair: "#fef9c3",
+      landmark: "#ecfeff"
+    };
+
+    // =========================================================================
+    // 1. REAL GROUND FLOOR ROOMS (Exact Outline + All 9 NFC Tags on Doors!)
+    // =========================================================================
+    const NODES = {
+      // --- WEST WING (Tags 1–5) ---
+      A_003: { tagNum: 1, label: "A-003 Admin Office", x: 244, y: 396, type: "room", cat: "office", box: [120, 357, 120, 78], code: "A-003", sub: "Admin" },
+      A_004A: { tagNum: 2, label: "A-004 (A) Lab", x: 244, y: 336, type: "room", cat: "lab", box: [120, 315, 120, 42], code: "A-004 (A)", sub: "" },
+      A_005: { tagNum: 3, label: "A-005 Drawing Hall", x: 244, y: 275, type: "room", cat: "landmark", box: [120, 220, 120, 95], code: "A-005", sub: "Drawing Hall" },
+      A_006: { tagNum: 4, label: "A-006 (A)/(B) Labs", x: 244, y: 182, type: "room", cat: "lab", box: [120, 143, 120, 77], code: "A-006 (A/B)", sub: "IT & Emb Labs" },
+      A_007: { tagNum: 5, label: "A-007", x: 244, y: 104, type: "room", cat: "lab", box: [120, 65, 120, 78], code: "A-007", sub: "" },
+
+      // --- EAST WING (Tags 6–9 + East Stairs & Exit) ---
+      A_010: { tagNum: 6, label: "A-010 Classroom", x: 576, y: 135, type: "room", cat: "class", box: [580, 65, 120, 105], code: "A-010", sub: "Classroom" },
+      A_011: { tagNum: 7, label: "A-011 R&D Lab", x: 576, y: 218, type: "room", cat: "lab", box: [580, 170, 120, 82], code: "A-011", sub: "R&D Lab" },
+      STAIRS_EAST: { label: "Way to First Floor", x: 580, y: 276, type: "room", cat: "stair", box: [580, 252, 120, 48], code: "Stairs →", sub: "" },
+      WASHROOM: { tagNum: 8, label: "Washroom", x: 598, y: 302, type: "room", cat: "washroom", box: [580, 300, 120, 50], code: "Washroom", sub: "WC" },
+      EAST_EXIT: { label: "Exit", x: 580, y: 378, type: "room", cat: "stair", box: [580, 350, 120, 55], code: "EXIT →", sub: "" },
+      PRINCIPAL: { tagNum: 9, label: "Principal Office", x: 576, y: 455, type: "room", cat: "office", box: [580, 405, 120, 100], code: "Principal", sub: "Office" },
+
+      // --- ENTRANCES & MAIN STAIRS ---
+      MAIN_ENT: { label: "Main Entrance", x: 410, y: 505, type: "anchor" },
+      SIDE_ENT: { label: "Side Entrance (Stair)", x: 186, y: 474, type: "anchor" },
+      STAIRS_MAIN: { label: "Stairs to First Floor", x: 410, y: 130, type: "anchor" },
+
+      // --- INVISIBLE ATRIUM WALKWAY RING (Around Water Feature) ---
+      S_MID: { x: 410, y: 472, type: "path" },
+      N_MID: { x: 410, y: 208, type: "path" },
+      W_S: { x: 300, y: 472, type: "path" },
+      W_1: { x: 300, y: 396, type: "path" },
+      W_2: { x: 300, y: 336, type: "path" },
+      W_3: { x: 300, y: 275, type: "path" },
+      W_4: { x: 300, y: 208, type: "path" },
+      W_5: { x: 300, y: 182, type: "path" },
+      W_6: { x: 300, y: 104, type: "path" },
+      E_1: { x: 524, y: 135, type: "path" },
+      E_2: { x: 524, y: 208, type: "path" },
+      E_3: { x: 524, y: 218, type: "path" },
+      E_4: { x: 524, y: 276, type: "path" },
+      E_STAIRS: { x: 598, y: 276, type: "path" },
+      E_5: { x: 524, y: 325, type: "path" },
+      E_6: { x: 524, y: 378, type: "path" },
+      E_7: { x: 524, y: 455, type: "path" },
+      E_S: { x: 524, y: 472, type: "path" }
+    };
+
+    const EDGES = [
+      // South Entrances & Atrium Loop
+      ["MAIN_ENT", "S_MID"], ["SIDE_ENT", "W_S"], ["W_S", "S_MID"], ["S_MID", "E_S"],
+      ["W_S", "W_1"], ["W_1", "W_2"], ["W_2", "W_3"], ["W_3", "W_4"], ["W_4", "W_5"], ["W_5", "W_6"],
+      ["W_4", "N_MID"], ["N_MID", "STAIRS_MAIN"], ["N_MID", "E_2"],
+      ["E_1", "E_2"], ["E_2", "E_3"], ["E_3", "E_4"], ["E_4", "E_5"], ["E_5", "E_6"], ["E_6", "E_7"], ["E_7", "E_S"],
+
+      // Room Doorways -> Atrium Walkway (Washroom opens off East Stairs passage)
+      ["A_003", "W_1"], ["A_004A", "W_2"], ["A_005", "W_3"], ["A_006", "W_5"], ["A_007", "W_6"],
+      ["A_010", "E_1"], ["A_011", "E_3"], ["STAIRS_EAST", "E_4"],
+      ["STAIRS_EAST", "E_STAIRS"], ["E_STAIRS", "WASHROOM"], ["EAST_EXIT", "E_6"], ["PRINCIPAL", "E_7"]
+    ];
+
+    const ADJ = {};
+    for (const id in NODES) ADJ[id] = [];
+    for (const [u, v] of EDGES) {
+      const d = Math.hypot(NODES[u].x - NODES[v].x, NODES[u].y - NODES[v].y);
+      ADJ[u].push({ to: v, dist: d });
+      ADJ[v].push({ to: u, dist: d });
+    }
+
+    // =========================================================================
+    // 2. DIJKSTRA'S SHORTEST PATH ALGORITHM
+    // =========================================================================
+    function findShortestPath(fromId, toId) {
+      const dist = {}, prev = {};
+      const unvisited = new Set(Object.keys(NODES));
+      for (const id of unvisited) dist[id] = Infinity;
+      dist[fromId] = 0;
+
+      while (unvisited.size > 0) {
+        let curr = null;
+        for (const id of unvisited) {
+          if (curr === null || dist[id] < dist[curr]) curr = id;
+        }
+        if (curr === null || curr === toId) break;
+        unvisited.delete(curr);
+
+        for (const edge of ADJ[curr]) {
+          if (!unvisited.has(edge.to)) continue;
+          const alt = dist[curr] + edge.dist;
+          if (alt < dist[edge.to]) { dist[edge.to] = alt; prev[edge.to] = curr; }
+        }
+      }
+      const path = [];
+      for (let step = toId; step; step = prev[step]) path.unshift(step);
+      return path;
+    }
+
+    // =========================================================================
+    // 3. STATE, DESTINATION MEMORY & LIVE NFC TAG SCANNING
+    // =========================================================================
+    let startId = new URLSearchParams(window.location.search).get("tag");
+    let currentPath = [];
+    let nfcStarted = false;
+    const DEST_KEY = "i2it_gf_dest", LOC_KEY = "i2it_gf_loc", DEST_TTL = 30 * 60 * 1000;
+
+    function saveDest(id) {
+      try {
+        if (id) localStorage.setItem(DEST_KEY, JSON.stringify({ id, time: Date.now() }));
+        else localStorage.removeItem(DEST_KEY);
+      } catch { }
+    }
+
+    function loadDest() {
+      try {
+        const raw = localStorage.getItem(DEST_KEY);
+        if (!raw) return "";
+        const data = JSON.parse(raw);
+        if (Date.now() - data.time > DEST_TTL || !NODES[data.id]) { localStorage.removeItem(DEST_KEY); return ""; }
+        return data.id;
+      } catch { return ""; }
+    }
+
+    function applyTag(newTagId, broadcast = true) {
+      if (!newTagId || !NODES[newTagId] || NODES[newTagId].type === "path") return;
+      startId = newTagId;
+      try { history.replaceState(null, "", "?tag=" + encodeURIComponent(startId)); } catch { }
+      if (broadcast) { try { localStorage.setItem(LOC_KEY, startId); } catch { } }
+
+      document.getElementById("noTagMsg").style.display = "none";
+      document.getElementById("navBox").style.display = "flex";
+
+      const endSel = document.getElementById("endSelect");
+      let destId = endSel.value || loadDest();
+      let arrived = false;
+
+      if (destId && destId === startId) {
+        arrived = true; destId = ""; endSel.value = ""; saveDest("");
+      } else if (destId && NODES[destId]) {
+        endSel.value = destId;
+      }
+
+      document.getElementById("currentLoc").textContent = NODES[startId].label + (arrived ? " ✓" : "");
+      currentPath = destId ? findShortestPath(startId, destId) : [];
+      drawMap();
+    }
+
+    async function startLiveNfc() {
+      if (nfcStarted || !("NDEFReader" in window)) return;
+      nfcStarted = true;
+      try {
+        const ndef = new NDEFReader();
+        await ndef.scan();
+        ndef.onreading = (e) => {
+          const dec = new TextDecoder();
+          for (const rec of e.message.records) {
+            if (rec.recordType === "url" || rec.recordType === "text") {
+              const txt = dec.decode(rec.data).trim();
+              try {
+                const tag = new URL(txt).searchParams.get("tag");
+                if (tag && NODES[tag]) { applyTag(tag); return; }
+              } catch { if (NODES[txt]) { applyTag(txt); return; } }
+            }
+          }
+        };
+      } catch { nfcStarted = false; }
+    }
+
+    window.addEventListener("storage", (e) => {
+      if (e.key === LOC_KEY && e.newValue && NODES[e.newValue]) applyTag(e.newValue, false);
+    });
+
+    // =========================================================================
+    // 4. DRAW ARCHITECTURAL 2D FLOOR PLAN (1-FOR-1 MATCH TO YOUR OUTLINE!)
+    // =========================================================================
+    function drawMap() {
+      const svg = document.getElementById("floorMap");
+      const hasStart = startId && NODES[startId];
+      const endId = currentPath.length > 0 ? currentPath[currentPath.length - 1] : null;
+      const clickAttr = id => hasStart ? `class="clickable" onclick="pickRoom('${id}')"` : "";
+
+      let html = `
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+            <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2563eb" />
+          </marker>
+        </defs>
+
+        <!-- Building Outer Shell (Exact chamfered bottom-left corner) -->
+        <polygon points="120,65 700,65 700,505 230,505 120,435"
+          fill="#f8fafc" stroke="#334155" stroke-width="3.5" stroke-linejoin="round" />
+
+        <!-- Central Water Feature, Planters & Memorial Bust -->
+        <rect x="360" y="246" width="14" height="168" rx="4" fill="#dcfce7" stroke="#86efac" />
+        <rect x="446" y="246" width="14" height="168" rx="4" fill="#dcfce7" stroke="#86efac" />
+        <rect x="380" y="246" width="60" height="168" rx="4" fill="#e0f2fe" stroke="#38bdf8" stroke-width="1.5" />
+        <text x="410" y="326" text-anchor="middle" font-size="10" font-weight="700" fill="#0369a1">WATER</text>
+        <text x="410" y="340" text-anchor="middle" font-size="10" font-weight="700" fill="#0369a1">FEATURE</text>
+        <rect x="393" y="422" width="34" height="18" rx="3" fill="#e2e8f0" stroke="#64748b" />
+        <text x="410" y="434.5" text-anchor="middle" font-size="9" font-weight="700" fill="#334155">BUST</text>
+
+        <!-- Top Central Double Trapezoidal Staircase (Down Left | Up Right) -->
+        <g ${clickAttr("STAIRS_MAIN")}>
+          <polygon points="325,65 495,65 470,182 350,182"
+            fill="${startId === 'STAIRS_MAIN' ? '#dcfce7' : (endId === 'STAIRS_MAIN' ? '#fee2e2' : '#fef9c3')}"
+            stroke="#334155" stroke-width="2" />
+          ${[84, 103, 122, 141, 160].map((y, i) =>
+        `<line x1="${329 + i * 4}" y1="${y}" x2="${491 - i * 4}" y2="${y}" stroke="#92400e" stroke-width="1.4" />`
+      ).join("")}
+          <line x1="410" y1="65" x2="410" y2="182" stroke="#334155" stroke-width="2.5" />
+          <text x="380" y="175" text-anchor="middle" font-size="11" font-weight="700" fill="#92400e">↓</text>
+          <text x="440" y="175" text-anchor="middle" font-size="11" font-weight="700" fill="#92400e">↑</text>
+          <text x="440" y="196" text-anchor="middle" font-size="10.5" font-weight="700" fill="#475569">Up</text>
+          <text x="410" y="44" text-anchor="middle" font-size="12" font-weight="700" fill="#1e293b">STAIRS TO FIRST FLOOR</text>
+        </g>
+
+        <!-- Protruding Exterior East Staircase (WAY TO FIRST FLOOR) -->
+        <g ${clickAttr("STAIRS_EAST")}>
+          <rect x="700" y="252" width="108" height="48"
+            fill="${startId === 'STAIRS_EAST' ? '#dcfce7' : (endId === 'STAIRS_EAST' ? '#fee2e2' : '#fef9c3')}"
+            stroke="#334155" stroke-width="2" />
+          ${[0, 1, 2, 3, 4].map(s =>
+        `<line x1="${714 + s * 14}" y1="252" x2="${714 + s * 14}" y2="300" stroke="#92400e" stroke-width="1.4" />`
+      ).join("")}
+          <text x="790" y="281" text-anchor="middle" font-size="14" font-weight="700" fill="#92400e">→</text>
+          <text x="754" y="317" text-anchor="middle" font-size="10.5" font-weight="700" fill="#1e293b">WAY TO</text>
+          <text x="754" y="330" text-anchor="middle" font-size="10.5" font-weight="700" fill="#1e293b">FIRST FLOOR</text>
+        </g>
+
+        <!-- South-West Angled Side Entrance with Stairs -->
+        <g ${clickAttr("SIDE_ENT")}>
+          <polygon points="120,435 230,505 204,530 94,460"
+            fill="${startId === 'SIDE_ENT' ? '#dcfce7' : (endId === 'SIDE_ENT' ? '#fee2e2' : '#fef9c3')}"
+            stroke="#334155" stroke-width="2" />
+          ${[0, 1, 2, 3].map(i =>
+        `<line x1="${114 - i * 5}" y1="${441 + i * 5}" x2="${224 - i * 5}" y2="${511 + i * 5}" stroke="#92400e" stroke-width="1.4" />`
+      ).join("")}
+          <text x="86" y="494" text-anchor="end" font-size="11" font-weight="700" fill="#1e293b">SIDE ENTRANCE</text>
+          <text x="86" y="508" text-anchor="end" font-size="10" fill="#64748b">(with stair)</text>
+        </g>
+
+        <!-- Main Entrance (Open Gap on South Wall) -->
+        <g ${clickAttr("MAIN_ENT")}>
+          <line x1="366" y1="505" x2="454" y2="505" stroke="#f8fafc" stroke-width="6" />
+          <rect x="368" y="505" width="84" height="20" fill="${startId === 'MAIN_ENT' ? '#dcfce7' : (endId === 'MAIN_ENT' ? '#fee2e2' : '#fef9c3')}" stroke="#334155" stroke-width="1.5" />
+          <text x="410" y="544" text-anchor="middle" font-size="12" font-weight="700" fill="#1e293b">MAIN ENTRANCE</text>
+        </g>
+      `;
+
+      // Draw all clickable rooms
+      for (const id in NODES) {
+        const n = NODES[id];
+        if (n.type !== "room") continue;
+        const [bx, by, bw, bh] = n.box;
+        const isStart = id === startId, isEnd = id === endId;
+        const fill = isStart ? "#dcfce7" : (isEnd ? "#fee2e2" : (CAT_COLORS[n.cat] || "#fff"));
+
+        const tx = bx + bw / 2;
+        const ty = n.sub ? by + bh / 2 - 2 : by + bh / 2 + 4;
+
+        html += `<g ${clickAttr(id)}>`;
+        html += `<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" fill="${fill}" stroke="#334155" stroke-width="2" />`;
+
+        // Open walls for East Stairs & East Exit
+        if (id === "STAIRS_EAST") {
+          html += `<line x1="580" y1="262" x2="580" y2="290" stroke="#f8fafc" stroke-width="5" />`;
+          html += `<line x1="700" y1="260" x2="700" y2="292" stroke="${fill}" stroke-width="5" />`;
+        } else if (id === "WASHROOM") {
+          // Doorway opening into East Stairs passage (top wall)
+          html += `<line x1="${n.x - 11}" y1="300" x2="${n.x + 11}" y2="300" stroke="#f8fafc" stroke-width="5" />`;
+        } else if (id === "EAST_EXIT") {
+          html += `<line x1="580" y1="364" x2="580" y2="392" stroke="#f8fafc" stroke-width="5" />`;
+          html += `<line x1="700" y1="364" x2="700" y2="392" stroke="#fff" stroke-width="6" />`;
+        } else if (bx === 120) {
+          // West doorway opening into Atrium
+          html += `<line x1="240" y1="${n.y - 11}" x2="240" y2="${n.y + 11}" stroke="#f8fafc" stroke-width="5" />`;
+        } else if (bx === 580) {
+          // East doorway opening into Atrium
+          html += `<line x1="580" y1="${n.y - 11}" x2="580" y2="${n.y + 11}" stroke="#f8fafc" stroke-width="5" />`;
+        }
+
+        html += `<text x="${tx}" y="${ty}" text-anchor="middle" font-size="${bh < 48 ? 11 : 12}" font-weight="700" fill="#0f172a">${n.code}</text>`;
+        if (n.sub) html += `<text x="${tx}" y="${ty + 14}" text-anchor="middle" font-size="9.5" fill="#64748b">${n.sub}</text>`;
+        html += `</g>`;
+      }
+
+      // Draw Static Blue Route Path + Arrowhead
+      if (currentPath.length > 1) {
+        const d = "M " + currentPath.map(id => `${NODES[id].x} ${NODES[id].y}`).join(" L ");
+        html += `<path pointer-events="none" d="${d}" fill="none" stroke="#ffffff" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.85" />`;
+        html += `<path pointer-events="none" d="${d}" fill="none" stroke="#2563eb" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" />`;
+      }
+
+      // Draw all 9 numbered NFC Tag badges on room doors
+      for (const id in NODES) {
+        const n = NODES[id];
+        if (!n.tagNum) continue;
+        const isStart = id === startId, isEnd = id === endId;
+        const fill = isStart ? "#16a34a" : (isEnd ? "#dc2626" : "#fff");
+        const stroke = (isStart || isEnd) ? "#fff" : "#475569";
+        const tColor = (isStart || isEnd) ? "#fff" : "#334155";
+        const r = (isStart || isEnd) ? 10 : 8.5;
+
+        html += `
+          <g pointer-events="none">
+            <circle cx="${n.x}" cy="${n.y}" r="${r}" fill="${fill}" stroke="${stroke}" stroke-width="${(isStart || isEnd) ? 2.5 : 1.5}" />
+            <text x="${n.x}" y="${n.y + 3.5}" text-anchor="middle" font-size="9.5" font-weight="700" fill="${tColor}">${n.tagNum}</text>
+          </g>
+        `;
+      }
+
+      // Fallback markers if Start or Goal is an un-tagged anchor (e.g. Side Entrance, Stairs, Exit)
+      if (hasStart && !NODES[startId].tagNum) {
+        const s = NODES[startId];
+        html += `<circle pointer-events="none" cx="${s.x}" cy="${s.y}" r="8.5" fill="#16a34a" stroke="#fff" stroke-width="2.5" />`;
+      }
+      if (endId && endId !== startId && !NODES[endId].tagNum) {
+        const e = NODES[endId];
+        html += `<circle pointer-events="none" cx="${e.x}" cy="${e.y}" r="8.5" fill="#dc2626" stroke="#fff" stroke-width="2.5" />`;
+      }
+
+      svg.innerHTML = html;
+    }
+
+    function pickRoom(id) {
+      if (!startId || !NODES[startId]) return;
+      document.getElementById("endSelect").value = id;
+      navigate();
+    }
+
+    function navigate() {
+      const endId = document.getElementById("endSelect").value;
+      saveDest(endId);
+      if (endId && endId === startId) { applyTag(startId, false); return; }
+      document.getElementById("currentLoc").textContent = NODES[startId].label;
+      currentPath = endId ? findShortestPath(startId, endId) : [];
+      drawMap();
+      startLiveNfc();
+    }
+
+    const endSel = document.getElementById("endSelect");
+    for (const id in NODES) {
+      if (NODES[id].type === "room" || NODES[id].type === "anchor") {
+        endSel.add(new Option(NODES[id].label, id));
+      }
+    }
+
+    if (startId && NODES[startId] && NODES[startId].type !== "path") {
+      applyTag(startId);
+    } else {
+      document.getElementById("noTagMsg").style.display = "block";
+      drawMap();
+    }
+  </script>
+</body>
+
+</html>

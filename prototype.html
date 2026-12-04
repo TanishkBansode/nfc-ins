@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>I2IT Campus NFC Navigation</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 1180px; margin: 20px auto; padding: 15px; background: #f8fafc; }
+    .top-bar { margin-bottom: 14px; }
+    select { padding: 8px; font-size: 15px; width: 100%; max-width: 360px; }
+
+    /* Left: Big Floor Plan | Right: Full Campus Metro Schematic */
+    .maps { display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; align-items: start; }
+    @media (max-width: 820px) { .maps { grid-template-columns: 1fr; } }
+
+    .panel { background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px; }
+    .panel h3 { margin: 0 0 8px; font-size: 16px; color: #1e293b; }
+    svg { width: 100%; height: auto; display: block; }
+    .hint { font-size: 12px; color: #64748b; margin: 6px 0 0; }
+    .metro-label { font-size: 10.5px; fill: #222; paint-order: stroke; stroke: #fff; stroke-width: 4px; }
+  </style>
+</head>
+<body>
+
+  <h2>I2IT Campus NFC Navigation</h2>
+
+  <div class="top-bar">
+    <p id="noTagMsg" style="display:none; margin:0;">Tap an NFC tag to detect your location.</p>
+
+    <div id="navBox" style="display:none;">
+      <p style="margin: 0 0 8px;"><b>Current Location:</b> <span id="currentLoc"></span></p>
+      <label for="endSelect"><b>Destination:</b></label>
+      <select id="endSelect" onchange="navigate()">
+        <option value="">-- View Maps Only --</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="maps">
+    <!-- LEFT (BIG): CURRENT FLOOR PLAN / CAMPUS SITE PLAN -->
+    <div class="panel">
+      <h3 id="floorTitle">Campus Map</h3>
+      <svg id="floorPlanSvg" viewBox="0 0 460 320"></svg>
+      <p class="hint">🟢 Current Location &nbsp;|&nbsp; 🔴 Destination &nbsp;|&nbsp; <span style="color:#2563eb;">---</span> Route</p>
+    </div>
+
+    <!-- RIGHT: FULL CAMPUS METRO SCHEMATIC -->
+    <div class="panel">
+      <h3>Full Campus Overview (All Floors)</h3>
+      <svg id="metroSvg" viewBox="0 0 630 445"></svg>
+      <p class="hint">Click any node on the right map to open its floor plan on the left.</p>
+    </div>
+  </div>
+
+  <script>
+    const COLORS = {
+      "Library & Canteen": "#2e7d32", // Green
+      "PPCRC":             "#1e88e5", // Blue
+      "Academic Building": "#d81b60", // Pink
+      "Outdoor":           "#475569"  // Road Gray
+    };
+
+    // 1. CAMPUS NODES
+    //    (mx, my) = Right Metro Map coords | (fx, fy) = Left Floor Plan coords
+    const NODES = {
+      // Outdoor (IIIT Campus Rd from Main Gate -> Workshop)
+      OUT_GATE:      { name: "Main Gate",         short: "Main Gate", building: "Outdoor", floor: 0, mx: 58,  my: 405, fx: 187, fy: 282 },
+      OUT_MID:       { name: "Campus Rd (Mid)",   short: "Campus Rd", building: "Outdoor", floor: 0, mx: 240, my: 405, fx: 187, fy: 195 },
+      OUT_NORTH:     { name: "Campus Rd (North)", short: "Acad Rd",   building: "Outdoor", floor: 0, mx: 475, my: 405, fx: 187, fy: 88  },
+      OUT_WORKSHOP:  { name: "Workshop",          short: "Workshop",  building: "Outdoor", floor: 0, mx: 580, my: 405, fx: 315, fy: 22  },
+
+      // Green Building: Canteen + Library + Labs (2 Floors)
+      LIB_F1_CANTEEN:{ name: "Canteen",           short: "Canteen",   building: "Library & Canteen", floor: 1, mx: 85,  my: 355, fx: 90,  fy: 80,  kind: "room" },
+      LIB_F1_ENT:    { name: "Lib/Canteen Ent",   short: "Lib Ent",   building: "Library & Canteen", floor: 1, mx: 145, my: 355, fx: 230, fy: 238, kind: "entrance" },
+      LIB_F1_CSLAB:  { name: "Computer Lab",      short: "CS Lab",    building: "Library & Canteen", floor: 1, mx: 205, my: 355, fx: 370, fy: 80,  kind: "room" },
+      LIB_F2_LIBRARY:{ name: "Library",           short: "Library",   building: "Library & Canteen", floor: 2, mx: 85,  my: 295, fx: 90,  fy: 80,  kind: "room" },
+      LIB_F2_STAIR:  { name: "Lib Stairs F2",     short: "F2",        building: "Library & Canteen", floor: 2, mx: 145, my: 295, fx: 230, fy: 238, kind: "stair" },
+      LIB_F2_LAB:    { name: "Labs (Floor 2)",    short: "Labs F2",   building: "Library & Canteen", floor: 2, mx: 205, my: 295, fx: 370, fy: 80,  kind: "room" },
+
+      // Blue Building: PPCRC (6 Floors - Octagonal!)
+      PPCRC_F1_ENT:  { name: "PPCRC Entrance",    short: "PPCRC Ent", building: "PPCRC", floor: 1, mx: 305, my: 355, fx: 138, fy: 160, kind: "entrance" },
+      PPCRC_F1_R101: { name: "PPCRC F1 Hall",     short: "P-101",     building: "PPCRC", floor: 1, mx: 385, my: 355, fx: 322, fy: 160, kind: "room" },
+      PPCRC_F2_STAIR:{ name: "PPCRC Stairs F2",   short: "F2",        building: "PPCRC", floor: 2, mx: 305, my: 295, fx: 138, fy: 160, kind: "stair" },
+      PPCRC_F2_R201: { name: "PPCRC Room 201",    short: "P-201",     building: "PPCRC", floor: 2, mx: 385, my: 295, fx: 322, fy: 160, kind: "room" },
+      PPCRC_F3_STAIR:{ name: "PPCRC Stairs F3",   short: "F3",        building: "PPCRC", floor: 3, mx: 305, my: 235, fx: 138, fy: 160, kind: "stair" },
+      PPCRC_F3_R301: { name: "PPCRC Room 301",    short: "P-301",     building: "PPCRC", floor: 3, mx: 385, my: 235, fx: 322, fy: 160, kind: "room" },
+      PPCRC_F4_STAIR:{ name: "PPCRC Stairs F4",   short: "F4",        building: "PPCRC", floor: 4, mx: 305, my: 175, fx: 138, fy: 160, kind: "stair" },
+      PPCRC_F4_R401: { name: "PPCRC Room 401",    short: "P-401",     building: "PPCRC", floor: 4, mx: 385, my: 175, fx: 322, fy: 160, kind: "room" },
+      PPCRC_F5_STAIR:{ name: "PPCRC Stairs F5",   short: "F5",        building: "PPCRC", floor: 5, mx: 305, my: 115, fx: 138, fy: 160, kind: "stair" },
+      PPCRC_F5_R501: { name: "PPCRC Room 501",    short: "P-501",     building: "PPCRC", floor: 5, mx: 385, my: 115, fx: 322, fy: 160, kind: "room" },
+      PPCRC_F6_STAIR:{ name: "PPCRC Stairs F6",   short: "F6",        building: "PPCRC", floor: 6, mx: 305, my: 55,  fx: 138, fy: 160, kind: "stair" },
+      PPCRC_F6_R601: { name: "PPCRC Room 601",    short: "P-601",     building: "PPCRC", floor: 6, mx: 385, my: 55,  fx: 322, fy: 160, kind: "room" },
+
+      // Pink Building: Academic Building (4 Floors)
+      ACAD_F1_ENT:   { name: "Academic Entrance", short: "Acad Ent",  building: "Academic Building", floor: 1, mx: 475, my: 355, fx: 230, fy: 238, kind: "entrance" },
+      ACAD_F1_ADMIN: { name: "Admin Office",      short: "Admin",     building: "Academic Building", floor: 1, mx: 550, my: 355, fx: 90,  fy: 80,  kind: "room" },
+      ACAD_F2_STAIR: { name: "Academic Stairs F2",short: "F2",        building: "Academic Building", floor: 2, mx: 475, my: 295, fx: 230, fy: 238, kind: "stair" },
+      ACAD_F2_R201:  { name: "Academic Room 201", short: "A-201",     building: "Academic Building", floor: 2, mx: 550, my: 295, fx: 370, fy: 80,  kind: "room" },
+      ACAD_F3_STAIR: { name: "Academic Stairs F3",short: "F3",        building: "Academic Building", floor: 3, mx: 475, my: 235, fx: 230, fy: 238, kind: "stair" },
+      ACAD_F3_R301:  { name: "Academic Room 301", short: "A-301",     building: "Academic Building", floor: 3, mx: 550, my: 235, fx: 370, fy: 80,  kind: "room" },
+      ACAD_F4_STAIR: { name: "Academic Stairs F4",short: "F4",        building: "Academic Building", floor: 4, mx: 475, my: 175, fx: 230, fy: 238, kind: "stair" },
+      ACAD_F4_HALL:  { name: "Seminar Hall",      short: "Seminar",   building: "Academic Building", floor: 4, mx: 550, my: 175, fx: 230, fy: 80,  kind: "room", w: 280 }
+    };
+
+    // 2. CONNECTIONS: [NodeA, NodeB, Distance]
+    const EDGES = [
+      // IIIT Campus Road (Gate -> Mid -> North -> Workshop)
+      ["OUT_GATE", "OUT_MID", 40], ["OUT_MID", "OUT_NORTH", 45], ["OUT_NORTH", "OUT_WORKSHOP", 30],
+
+      // Road to Building Entrances (keep OUT_* first for clean 90° bends)
+      ["OUT_MID", "LIB_F1_ENT", 15], ["OUT_MID", "PPCRC_F1_ENT", 15], ["OUT_NORTH", "ACAD_F1_ENT", 15],
+
+      // Library & Canteen (2 Floors)
+      ["LIB_F1_ENT", "LIB_F1_CANTEEN", 10], ["LIB_F1_ENT", "LIB_F1_CSLAB", 10],
+      ["LIB_F1_ENT", "LIB_F2_STAIR", 15], ["LIB_F2_STAIR", "LIB_F2_LIBRARY", 10], ["LIB_F2_STAIR", "LIB_F2_LAB", 10],
+
+      // PPCRC (6 Floors)
+      ["PPCRC_F1_ENT", "PPCRC_F1_R101", 12],
+      ["PPCRC_F1_ENT", "PPCRC_F2_STAIR", 15], ["PPCRC_F2_STAIR", "PPCRC_F2_R201", 12],
+      ["PPCRC_F2_STAIR", "PPCRC_F3_STAIR", 15], ["PPCRC_F3_STAIR", "PPCRC_F3_R301", 12],
+      ["PPCRC_F3_STAIR", "PPCRC_F4_STAIR", 15], ["PPCRC_F4_STAIR", "PPCRC_F4_R401", 12],
+      ["PPCRC_F4_STAIR", "PPCRC_F5_STAIR", 15], ["PPCRC_F5_STAIR", "PPCRC_F5_R501", 12],
+      ["PPCRC_F5_STAIR", "PPCRC_F6_STAIR", 15], ["PPCRC_F6_STAIR", "PPCRC_F6_R601", 12],
+
+      // Academic Building (4 Floors)
+      ["ACAD_F1_ENT", "ACAD_F1_ADMIN", 12],
+      ["ACAD_F1_ENT", "ACAD_F2_STAIR", 15], ["ACAD_F2_STAIR", "ACAD_F2_R201", 12],
+      ["ACAD_F2_STAIR", "ACAD_F3_STAIR", 15], ["ACAD_F3_STAIR", "ACAD_F3_R301", 12],
+      ["ACAD_F3_STAIR", "ACAD_F4_STAIR", 15], ["ACAD_F4_STAIR", "ACAD_F4_HALL", 12]
+    ];
+
+    const ADJ = {};
+    for (const id in NODES) ADJ[id] = [];
+    for (const [u, v, dist] of EDGES) {
+      ADJ[u].push({ to: v, dist });
+      ADJ[v].push({ to: u, dist });
+    }
+
+    // 3. DIJKSTRA'S SHORTEST PATH ALGORITHM
+    function findShortestPath(startId, endId) {
+      const dist = {}, prev = {};
+      const unvisited = new Set(Object.keys(NODES));
+      for (const id of unvisited) dist[id] = Infinity;
+      dist[startId] = 0;
+
+      while (unvisited.size > 0) {
+        let curr = null;
+        for (const id of unvisited) {
+          if (curr === null || dist[id] < dist[curr]) curr = id;
+        }
+        if (curr === null || curr === endId) break;
+        unvisited.delete(curr);
+
+        for (const edge of ADJ[curr]) {
+          if (!unvisited.has(edge.to)) continue;
+          const alt = dist[curr] + edge.dist;
+          if (alt < dist[edge.to]) {
+            dist[edge.to] = alt;
+            prev[edge.to] = curr;
+          }
+        }
+      }
+
+      const path = [];
+      for (let step = endId; step; step = prev[step]) path.unshift(step);
+      return path;
+    }
+
+    // STATE
+    const startId = new URLSearchParams(window.location.search).get("tag");
+    const validStart = startId && NODES[startId];
+    let currentPath = [];
+    let viewBuilding = validStart ? NODES[startId].building : "Outdoor";
+    let viewFloor = validStart ? NODES[startId].floor : 0;
+
+    function isEdgeOnRoute(u, v) {
+      return currentPath.length > 0 && currentPath.includes(u) && currentPath.includes(v) &&
+             Math.abs(currentPath.indexOf(u) - currentPath.indexOf(v)) === 1;
+    }
+
+    // 4. LEFT MAP: FLOOR PLAN / REAL CAMPUS SITE PLAN
+    function drawFloorPlan() {
+      const svg = document.getElementById("floorPlanSvg");
+      document.getElementById("floorTitle").textContent =
+        viewFloor === 0 ? "I2IT Campus Site Plan (Outdoor)" : `${viewBuilding} — Floor ${viewFloor} Plan`;
+
+      let html = "";
+
+      // A) OUTDOOR SITE PLAN (Matches actual I2IT Google Maps Layout!)
+      if (viewFloor === 0) {
+        html += `
+          <rect x="10" y="8" width="440" height="304" rx="8" fill="#f0fdf4" stroke="#86efac" stroke-width="2" />
+          <!-- I2IT College Rd (Bottom) & IIIT Campus Rd (Vertical) -->
+          <rect x="10" y="290" width="440" height="22" fill="#94a3b8" />
+          <text x="80" y="305" font-size="10" fill="#fff" font-weight="bold">I2IT COLLEGE RD</text>
+          <rect x="172" y="16" width="30" height="278" fill="#cbd5e1" />
+          <text x="187" y="252" text-anchor="middle" font-size="9" fill="#475569" font-weight="bold" transform="rotate(-90 187 252)">IIIT CAMPUS RD</text>
+
+          <!-- Green Building: Library / Canteen / Labs (Left of Road) -->
+          <g style="cursor:pointer" onclick="selectFloor('Library & Canteen', 1)">
+            <rect x="30" y="148" width="122" height="96" rx="4" fill="#dcfce7" stroke="${COLORS['Library & Canteen']}" stroke-width="3" />
+            <text x="91" y="188" text-anchor="middle" font-size="12" font-weight="bold" fill="${COLORS['Library & Canteen']}">Canteen,</text>
+            <text x="91" y="204" text-anchor="middle" font-size="12" font-weight="bold" fill="${COLORS['Library & Canteen']}">Library &amp; Labs</text>
+            <text x="91" y="220" text-anchor="middle" font-size="10" fill="#166534">(2 Floors)</text>
+          </g>
+
+          <!-- Blue Building: PPCRC Octagon (Right of Road, Lower) -->
+          <g style="cursor:pointer" onclick="selectFloor('PPCRC', 1)">
+            <polygon points="293,141 337,141 369,173 369,217 337,249 293,249 261,217 261,173"
+              fill="#dbeafe" stroke="${COLORS['PPCRC']}" stroke-width="3" />
+            <circle cx="315" cy="195" r="15" fill="#fff" stroke="${COLORS['PPCRC']}" stroke-width="1.5" />
+            <text x="315" y="164" text-anchor="middle" font-size="12" font-weight="bold" fill="${COLORS['PPCRC']}">PPCRC</text>
+            <text x="315" y="233" text-anchor="middle" font-size="10" fill="#1e40af">(6 Floors)</text>
+          </g>
+
+          <!-- Pink Building: Academic Building (Right of Road, North of PPCRC) -->
+          <g style="cursor:pointer" onclick="selectFloor('Academic Building', 1)">
+            <rect x="248" y="46" width="134" height="80" rx="4" fill="#fce7f3" stroke="${COLORS['Academic Building']}" stroke-width="3" />
+            <text x="315" y="82" text-anchor="middle" font-size="12" font-weight="bold" fill="${COLORS['Academic Building']}">Academic Building</text>
+            <text x="315" y="99" text-anchor="middle" font-size="10" fill="#9d174d">(4 Floors)</text>
+          </g>
+
+          <!-- Workshop (Top Green Marker, North of Academic Building) -->
+          <rect x="262" y="14" width="106" height="22" rx="4" fill="#fef9c3" stroke="#16a34a" stroke-width="2" />
+          <text x="315" y="29" text-anchor="middle" font-size="11" font-weight="bold" fill="#166534">Workshop</text>
+
+          <!-- Main Gate Marker (Bottom) -->
+          <line x1="168" y1="286" x2="206" y2="286" stroke="#16a34a" stroke-width="5" />
+          <text x="248" y="285" font-size="11" font-weight="bold" fill="#166534">Main Gate Entry</text>
+        `;
+
+        // Draw active outdoor route segments
+        const segments = [
+          ["OUT_GATE", "OUT_MID",      "M 187 282 L 187 195"],
+          ["OUT_MID",  "OUT_NORTH",    "M 187 195 L 187 88"],
+          ["OUT_NORTH","OUT_WORKSHOP", "M 187 88 L 187 25 L 262 25"],
+          ["OUT_MID",  "LIB_F1_ENT",   "M 187 195 L 152 195"],
+          ["OUT_MID",  "PPCRC_F1_ENT", "M 187 195 L 261 195"],
+          ["OUT_NORTH","ACAD_F1_ENT",  "M 187 88 L 248 88"]
+        ];
+        segments.forEach(([u, v, d]) => {
+          if (isEdgeOnRoute(u, v)) {
+            html += `<path d="${d}" fill="none" stroke="#2563eb" stroke-width="5" stroke-dasharray="8 5" stroke-linejoin="round" />`;
+          }
+        });
+
+        // Start / End markers on outdoor nodes
+        ["OUT_GATE", "OUT_MID", "OUT_NORTH", "OUT_WORKSHOP"].forEach(id => {
+          const n = NODES[id];
+          if (id === startId) {
+            html += `<circle cx="${n.fx}" cy="${n.fy}" r="8" fill="#16a34a" stroke="#fff" stroke-width="2.5" />`;
+          } else if (currentPath.length > 0 && id === currentPath[currentPath.length - 1]) {
+            html += `<circle cx="${n.fx}" cy="${n.fy}" r="8" fill="#dc2626" stroke="#fff" stroke-width="2.5" />`;
+          }
+        });
+
+        svg.innerHTML = html;
+        return;
+      }
+
+      // B) PPCRC OCTAGONAL FLOOR PLAN (Matches actual octagonal shape!)
+      if (viewBuilding === "PPCRC") {
+        html += `
+          <!-- Outer Octagon & Central Atrium Dome -->
+          <polygon points="175,28 285,28 362,105 362,215 285,292 175,292 98,215 98,105"
+            fill="#f1f5f9" stroke="${COLORS['PPCRC']}" stroke-width="4" />
+          <circle cx="230" cy="160" r="66" fill="none" stroke="#cbd5e1" stroke-width="22" />
+          <circle cx="230" cy="160" r="36" fill="#e0f2fe" stroke="${COLORS['PPCRC']}" stroke-width="2" />
+          <text x="230" y="164" text-anchor="middle" font-size="10" font-weight="bold" fill="#0369a1">ATRIUM</text>
+        `;
+
+        for (const id in NODES) {
+          const n = NODES[id];
+          if (n.building !== "PPCRC" || n.floor !== viewFloor) continue;
+          const isStart = id === startId;
+          const isEnd = currentPath.length > 0 && id === currentPath[currentPath.length - 1];
+          let fill = (n.kind === "stair" || n.kind === "entrance") ? "#fef9c3" : "#fff";
+          if (isStart) fill = "#dcfce7"; else if (isEnd) fill = "#fee2e2";
+
+          html += `<rect x="${n.fx - 38}" y="114" width="76" height="92" rx="4" fill="${fill}" stroke="#334155" stroke-width="2" />`;
+          if (n.kind === "stair" || n.kind === "entrance") {
+            for (let s = 0; s < 4; s++) {
+              html += `<line x1="${n.fx - 30}" y1="${124 + s * 8}" x2="${n.fx - 6}" y2="${124 + s * 8}" stroke="#92400e" stroke-width="2" />`;
+            }
+          }
+          if (n.kind === "entrance") {
+            html += `<line x1="98" y1="144" x2="98" y2="176" stroke="#fff" stroke-width="6" />`;
+            html += `<text x="52" y="164" text-anchor="middle" font-size="10" font-weight="bold" fill="#475569">CAMPUS RD</text>`;
+          }
+          html += `<text x="${n.fx}" y="196" text-anchor="middle" font-size="11" font-weight="bold" fill="#1e293b">${n.name}</text>`;
+        }
+
+        // Route looping cleanly around the central atrium
+        for (let i = 0; i < currentPath.length - 1; i++) {
+          const a = NODES[currentPath[i]], b = NODES[currentPath[i + 1]];
+          const aHere = a.building === "PPCRC" && a.floor === viewFloor;
+          const bHere = b.building === "PPCRC" && b.floor === viewFloor;
+          if (aHere && bHere) {
+            html += `<path d="M ${a.fx} 160 L 178 160 L 178 96 L 282 96 L 282 160 L ${b.fx} 160"
+              fill="none" stroke="#2563eb" stroke-width="5" stroke-dasharray="8 5" stroke-linejoin="round" />`;
+          } else if (aHere && !bHere) {
+            const txt = b.floor === 0 ? "← Exit to Road" : (b.floor > a.floor ? `↑ Stairs F${b.floor}` : `↓ Stairs F${b.floor}`);
+            html += `<rect x="${a.fx - 46}" y="82" width="92" height="20" rx="10" fill="#2563eb" />
+                     <text x="${a.fx}" y="96" text-anchor="middle" font-size="11" fill="#fff" font-weight="bold">${txt}</text>`;
+          }
+        }
+
+        for (const id in NODES) {
+          const n = NODES[id];
+          if (n.building !== "PPCRC" || n.floor !== viewFloor) continue;
+          if (id === startId) html += `<circle cx="${n.fx}" cy="160" r="8" fill="#16a34a" stroke="#fff" stroke-width="2.5" />`;
+          else if (currentPath.length > 0 && id === currentPath[currentPath.length - 1])
+            html += `<circle cx="${n.fx}" cy="160" r="8" fill="#dc2626" stroke="#fff" stroke-width="2.5" />`;
+        }
+
+        svg.innerHTML = html;
+        return;
+      }
+
+      // C) RECTANGULAR FLOOR PLAN (Academic Building & Library/Canteen)
+      const wallColor = COLORS[viewBuilding];
+      html += `
+        <rect x="20" y="25" width="420" height="265" fill="#f1f5f9" stroke="${wallColor}" stroke-width="4" />
+        <rect x="22" y="135" width="416" height="50" fill="#e2e8f0" />
+        <text x="230" y="164" text-anchor="middle" font-size="11" letter-spacing="3" fill="#94a3b8" font-weight="bold">HALLWAY</text>
+      `;
+
+      for (const id in NODES) {
+        const n = NODES[id];
+        if (n.building !== viewBuilding || n.floor !== viewFloor) continue;
+        const w = n.w || 140, isTop = n.fy < 160;
+        const rx = n.fx - w / 2, ry = isTop ? 25 : 185, rh = isTop ? 110 : 105;
+
+        const isStart = id === startId;
+        const isEnd = currentPath.length > 0 && id === currentPath[currentPath.length - 1];
+        let fill = (n.kind === "stair" || n.kind === "entrance") ? "#fef9c3" : "#fff";
+        if (isStart) fill = "#dcfce7"; else if (isEnd) fill = "#fee2e2";
+
+        html += `<rect x="${rx}" y="${ry}" width="${w}" height="${rh}" fill="${fill}" stroke="#334155" stroke-width="2.5" />`;
+        html += `<line x1="${n.fx - 18}" y1="${isTop ? 135 : 185}" x2="${n.fx + 18}" y2="${isTop ? 135 : 185}" stroke="#e2e8f0" stroke-width="5" />`;
+
+        if (n.kind === "stair" || n.kind === "entrance") {
+          for (let s = 0; s < 5; s++) {
+            html += `<line x1="${rx + 12}" y1="${ry + 24 + s * 10}" x2="${rx + 42}" y2="${ry + 24 + s * 10}" stroke="#92400e" stroke-width="2" />`;
+          }
+        }
+        if (n.kind === "entrance") {
+          html += `<line x1="${n.fx - 22}" y1="290" x2="${n.fx + 22}" y2="290" stroke="#fff" stroke-width="6" />`;
+          html += `<text x="${n.fx}" y="307" text-anchor="middle" font-size="10" fill="#475569" font-weight="bold">EXIT TO CAMPUS RD</text>`;
+        }
+        html += `<text x="${n.fx}" y="${isTop ? 50 : 276}" text-anchor="middle" font-size="13" font-weight="bold" fill="#1e293b">${n.name}</text>`;
+      }
+
+      for (let i = 0; i < currentPath.length - 1; i++) {
+        const a = NODES[currentPath[i]], b = NODES[currentPath[i + 1]];
+        const aHere = a.building === viewBuilding && a.floor === viewFloor;
+        const bHere = b.building === viewBuilding && b.floor === viewFloor;
+        if (aHere && bHere) {
+          html += `<path d="M ${a.fx} ${a.fy} L ${a.fx} 160 L ${b.fx} 160 L ${b.fx} ${b.fy}"
+            fill="none" stroke="#2563eb" stroke-width="5" stroke-dasharray="8 5" stroke-linejoin="round" />`;
+        } else if (aHere && !bHere) {
+          const txt = b.floor === 0 ? "↓ Exit to Road" : (b.floor > a.floor ? `↑ Stairs F${b.floor}` : `↓ Stairs F${b.floor}`);
+          html += `<rect x="${a.fx - 48}" y="${a.fy - 34}" width="96" height="20" rx="10" fill="#2563eb" />
+                   <text x="${a.fx}" y="${a.fy - 20}" text-anchor="middle" font-size="11" fill="#fff" font-weight="bold">${txt}</text>`;
+        }
+      }
+
+      for (const id in NODES) {
+        const n = NODES[id];
+        if (n.building !== viewBuilding || n.floor !== viewFloor) continue;
+        if (id === startId) html += `<circle cx="${n.fx}" cy="${n.fy}" r="9" fill="#16a34a" stroke="#fff" stroke-width="3" />`;
+        else if (currentPath.length > 0 && id === currentPath[currentPath.length - 1])
+          html += `<circle cx="${n.fx}" cy="${n.fy}" r="9" fill="#dc2626" stroke="#fff" stroke-width="3" />`;
+      }
+
+      svg.innerHTML = html;
+    }
+
+    // 5. RIGHT MAP: FULL CAMPUS METRO SCHEMATIC
+    function drawMetroMap() {
+      const svg = document.getElementById("metroSvg");
+      const hasRoute = currentPath.length > 0;
+      let html = "";
+
+      [1, 2, 3, 4, 5, 6].forEach(f => {
+        const y = 415 - f * 60;
+        html += `<line x1="32" y1="${y}" x2="615" y2="${y}" stroke="#f1f5f9" stroke-dasharray="4 4" />`;
+        html += `<text x="10" y="${y + 4}" font-size="10" fill="#94a3b8">F${f}</text>`;
+      });
+
+      // Highlight box showing which floor is currently displayed on the left
+      const floorNodes = Object.values(NODES).filter(n => n.building === viewBuilding && n.floor === viewFloor);
+      if (floorNodes.length > 0) {
+        const xs = floorNodes.map(n => n.mx), ys = floorNodes.map(n => n.my);
+        const minX = Math.min(...xs) - 34, maxX = Math.max(...xs) + 34;
+        const minY = Math.min(...ys) - 24, maxY = Math.max(...ys) + (viewFloor === 0 ? 28 : 16);
+        html += `<rect x="${minX}" y="${minY}" width="${maxX - minX}" height="${maxY - minY}"
+          rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5" stroke-dasharray="4 3" />`;
+      }
+
+      html += `
+        <text x="145" y="260" text-anchor="middle" font-size="11.5" font-weight="bold" fill="${COLORS['Library & Canteen']}">Canteen / Lib (2F)</text>
+        <text x="345" y="22"  text-anchor="middle" font-size="12"   font-weight="bold" fill="${COLORS['PPCRC']}">PPCRC (6F)</text>
+        <text x="512" y="140" text-anchor="middle" font-size="11.5" font-weight="bold" fill="${COLORS['Academic Building']}">Academic (4F)</text>
+      `;
+
+      const drawEdges = (onlyRoute) => {
+        for (const [u, v] of EDGES) {
+          const active = isEdgeOnRoute(u, v);
+          if (onlyRoute !== active) continue;
+          const nu = NODES[u], nv = NODES[v];
+          const color = (nu.building === "Outdoor" || nv.building === "Outdoor") ? COLORS["Outdoor"] : COLORS[nu.building];
+          html += `<path d="M ${nu.mx} ${nu.my} L ${nv.mx} ${nu.my} L ${nv.mx} ${nv.my}"
+            fill="none" stroke="${color}" stroke-width="${active ? 6 : 3.5}" stroke-linejoin="round"
+            opacity="${!hasRoute || active ? 1 : 0.18}" />`;
+        }
+      };
+      drawEdges(false);
+      drawEdges(true);
+
+      for (const id in NODES) {
+        const n = NODES[id];
+        const inPath = currentPath.includes(id);
+        const isStart = id === startId;
+        const isEnd = hasRoute && id === currentPath[currentPath.length - 1];
+
+        let fill = "#fff", stroke = COLORS[n.building], r = 5.5;
+        if (isStart) { fill = "#16a34a"; stroke = "#14532d"; r = 8; }
+        else if (isEnd) { fill = "#dc2626"; stroke = "#7f1d1d"; r = 8; }
+
+        const labelY = n.floor === 0 ? n.my + 20 : n.my - 11;
+        html += `
+          <g style="cursor:pointer" onclick="selectFloor('${n.building}', ${n.floor})">
+            <circle cx="${n.mx}" cy="${n.my}" r="${r}" fill="${fill}" stroke="${stroke}" stroke-width="2.5"
+              opacity="${!hasRoute || inPath || isStart ? 1 : 0.25}" />
+            <text x="${n.mx}" y="${labelY}" text-anchor="middle" class="metro-label"
+              opacity="${!hasRoute || inPath || isStart ? 1 : 0.55}">${n.short}</text>
+          </g>
+        `;
+      }
+
+      svg.innerHTML = html;
+    }
+
+    // 6. INTERACTION & STARTUP
+    function selectFloor(building, floor) {
+      viewBuilding = building;
+      viewFloor = floor;
+      drawFloorPlan();
+      drawMetroMap();
+    }
+
+    function navigate() {
+      const endId = document.getElementById("endSelect").value;
+      currentPath = endId ? findShortestPath(startId, endId) : [];
+      viewBuilding = NODES[startId].building;
+      viewFloor = NODES[startId].floor;
+      drawFloorPlan();
+      drawMetroMap();
+    }
+
+    if (validStart) {
+      const loc = NODES[startId];
+      document.getElementById("navBox").style.display = "block";
+      document.getElementById("currentLoc").textContent =
+        `${loc.name} (${loc.building}${loc.floor > 0 ? ", Floor " + loc.floor : ""})`;
+
+      const endSel = document.getElementById("endSelect");
+      for (const id in NODES) {
+        const n = NODES[id];
+        endSel.add(new Option(`${n.building}${n.floor > 0 ? " (F" + n.floor + ")" : ""} - ${n.name}`, id));
+      }
+    } else {
+      document.getElementById("noTagMsg").style.display = "block";
+    }
+
+    drawFloorPlan();
+    drawMetroMap();
+  </script>
+</body>
+</html>
