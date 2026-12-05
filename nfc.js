@@ -1,14 +1,8 @@
-// Web NFC reader lifecycle and cross-tab tag sync
 function initNfc(badgeEl, parseTag, onTag) {
   const LOC_KEY = "i2it_gf_loc";
   const channel = "BroadcastChannel" in window ? new BroadcastChannel("i2it_nfc_nav") : null;
   const hasNfc = "NDEFReader" in window;
-
-  let abort = null;
-  let active = false;
-  let starting = false;
-  let perm = "unknown";
-  let lastRead = { id: "", time: 0 };
+  let abort = null, active = false, starting = false, perm = "unknown", lastRead = { id: "", time: 0 };
 
   function setBadge(label, state) {
     if (!badgeEl || !hasNfc) return;
@@ -25,17 +19,15 @@ function initNfc(badgeEl, parseTag, onTag) {
   }
 
   function stopScan() {
-    if (abort) {
-      try { abort.abort(); } catch {}
-      abort = null;
-    }
+    try { abort?.abort(); } catch {}
+    abort = null;
     active = false;
     starting = false;
   }
 
   async function startScan(fromGesture = false) {
     if (!hasNfc || document.hidden || active || starting) return;
-    if (!fromGesture && perm !== "granted") { refreshBadge(); return; }
+    if (!fromGesture && perm !== "granted") return refreshBadge();
 
     starting = true;
     try {
@@ -80,14 +72,8 @@ function initNfc(badgeEl, parseTag, onTag) {
     try { channel?.postMessage({ tag: tagId }); } catch {}
   }
 
-  window.addEventListener("storage", (e) => {
-    if (e.key === LOC_KEY && e.newValue) onTag(e.newValue, false);
-  });
-  if (channel) {
-    channel.onmessage = ({ data }) => {
-      if (data?.tag) onTag(data.tag, false);
-    };
-  }
+  window.addEventListener("storage", (e) => { if (e.key === LOC_KEY && e.newValue) onTag(e.newValue, false); });
+  if (channel) channel.onmessage = ({ data }) => { if (data?.tag) onTag(data.tag, false); };
 
   if (hasNfc) {
     refreshBadge();

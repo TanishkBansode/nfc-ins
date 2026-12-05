@@ -51,9 +51,9 @@ const EDGES = [
   ["STAIRS_EAST", "E_STAIRS"], ["E_STAIRS", "WASHROOM"], ["EAST_EXIT", "E_6"], ["PRINCIPAL", "E_7"]
 ];
 
-const GRAPH = Object.fromEntries(Object.keys(NODES).map((id) => [id, []]));
+const GRAPH = Object.fromEntries(Object.keys(NODES).map((id) => [id, {}]));
 for (const [u, v] of EDGES) {
   const dist = Math.hypot(NODES[u].x - NODES[v].x, NODES[u].y - NODES[v].y);
-  GRAPH[u].push({ to: v, dist });
-  GRAPH[v].push({ to: u, dist });
+  GRAPH[u][v] = dist;
+  GRAPH[v][u] = dist;
 }
